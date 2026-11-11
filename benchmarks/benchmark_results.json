@@ -1,0 +1,156 @@
+{
+  "scenario_1_point_read": {
+    "PostgreSQL": {
+      "name": "PostgreSQL 4-Table JOIN",
+      "iterations": 500,
+      "total_time_sec": 1.527,
+      "throughput_ops_sec": 327.4,
+      "median_ms": 2.8,
+      "p95_ms": 4.872,
+      "p99_ms": 7.931,
+      "avg_ms": 3.051,
+      "min_ms": 1.295,
+      "max_ms": 26.802
+    },
+    "MongoDB": {
+      "name": "MongoDB Document Read",
+      "iterations": 500,
+      "total_time_sec": 0.795,
+      "throughput_ops_sec": 629.1,
+      "median_ms": 1.525,
+      "p95_ms": 2.42,
+      "p99_ms": 2.783,
+      "avg_ms": 1.588,
+      "min_ms": 0.735,
+      "max_ms": 11.014
+    },
+    "Redis": {
+      "name": "Redis Key-Value Cache",
+      "iterations": 500,
+      "total_time_sec": 0.102,
+      "throughput_ops_sec": 4885.0,
+      "median_ms": 0.182,
+      "p95_ms": 0.375,
+      "p99_ms": 0.563,
+      "avg_ms": 0.204,
+      "min_ms": 0.105,
+      "max_ms": 0.787
+    }
+  },
+  "scenario_2_atomic_update": {
+    "PostgreSQL": {
+      "name": "PostgreSQL ACID Transaction",
+      "iterations": 200,
+      "total_time_sec": 0.376,
+      "throughput_ops_sec": 532.2,
+      "median_ms": 1.638,
+      "p95_ms": 3.659,
+      "p99_ms": 4.849,
+      "avg_ms": 1.875,
+      "min_ms": 0.746,
+      "max_ms": 7.404
+    },
+    "MongoDB": {
+      "name": "MongoDB $set+$push",
+      "iterations": 200,
+      "total_time_sec": 0.39,
+      "throughput_ops_sec": 512.2,
+      "median_ms": 1.885,
+      "p95_ms": 2.936,
+      "p99_ms": 3.706,
+      "avg_ms": 1.95,
+      "min_ms": 0.85,
+      "max_ms": 3.746
+    }
+  },
+  "scenario_3_aggregation": {
+    "PostgreSQL": {
+      "name": "PostgreSQL GROUP BY",
+      "iterations": 50,
+      "total_time_sec": 0.476,
+      "throughput_ops_sec": 105.1,
+      "median_ms": 9.442,
+      "p95_ms": 11.966,
+      "p99_ms": 12.627,
+      "avg_ms": 9.51,
+      "min_ms": 6.565,
+      "max_ms": 12.627
+    },
+    "MongoDB": {
+      "name": "MongoDB Aggregation Pipeline",
+      "iterations": 50,
+      "total_time_sec": 1.297,
+      "throughput_ops_sec": 38.6,
+      "median_ms": 24.362,
+      "p95_ms": 34.418,
+      "p99_ms": 45.951,
+      "avg_ms": 25.937,
+      "min_ms": 20.356,
+      "max_ms": 45.951
+    }
+  },
+  "scenario_4_range_scan": {
+    "PostgreSQL": {
+      "name": "PostgreSQL Composite Index",
+      "iterations": 300,
+      "total_time_sec": 0.408,
+      "throughput_ops_sec": 735.7,
+      "median_ms": 1.278,
+      "p95_ms": 2.223,
+      "p99_ms": 3.252,
+      "avg_ms": 1.356,
+      "min_ms": 0.489,
+      "max_ms": 3.757
+    },
+    "MongoDB": {
+      "name": "MongoDB ESR Index",
+      "iterations": 300,
+      "total_time_sec": 0.703,
+      "throughput_ops_sec": 426.5,
+      "median_ms": 2.279,
+      "p95_ms": 3.529,
+      "p99_ms": 4.612,
+      "avg_ms": 2.342,
+      "min_ms": 0.994,
+      "max_ms": 5.805
+    }
+  },
+  "scenario_5_read_burst": {
+    "PostgreSQL": {
+      "name": "PostgreSQL Read Burst",
+      "iterations": 1000,
+      "total_time_sec": 2.629,
+      "throughput_ops_sec": 380.4,
+      "median_ms": 2.324,
+      "p95_ms": 4.245,
+      "p99_ms": 10.159,
+      "avg_ms": 2.625,
+      "min_ms": 0.897,
+      "max_ms": 23.583
+    },
+    "MongoDB": {
+      "name": "MongoDB Read Burst",
+      "iterations": 1000,
+      "total_time_sec": 1.431,
+      "throughput_ops_sec": 698.6,
+      "median_ms": 1.368,
+      "p95_ms": 2.25,
+      "p99_ms": 2.728,
+      "avg_ms": 1.43,
+      "min_ms": 0.542,
+      "max_ms": 16.637
+    },
+    "Redis": {
+      "name": "Redis Read Burst",
+      "iterations": 1000,
+      "total_time_sec": 0.334,
+      "throughput_ops_sec": 2989.8,
+      "median_ms": 0.272,
+      "p95_ms": 0.682,
+      "p99_ms": 1.08,
+      "avg_ms": 0.333,
+      "min_ms": 0.115,
+      "max_ms": 2.712
+    }
+  }
+}
