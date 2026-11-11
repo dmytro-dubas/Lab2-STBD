@@ -5,3 +5,6 @@ __pycache__/
 .vscode/
 .idea/
 dump.rdb
+docs/
+*.docx
+Звіт_Лабораторна_2.md
