@@ -139,36 +139,38 @@ WHERE p.tracking_number = 'TN10000001UA';
 ## 5. Тестування швидкодії (Бенчмаркінг)
 
 ### Методологія тестування:
-* **Обсяг даних:** 5 000 посилок, що відповідає 37 387 рядкам у реляційній базі PostgreSQL.
+* **Обсяг даних:** 5 000 посилок (37 387 рядків у реляційній базі PostgreSQL).
 * **Синхронізація генератора:** Фіксований seed (`seed=42`) гарантує 100% ідентичність даних в обох базах.
 * **Warmup:** Кожен сценарій виконує фазу прогріву для наповнення кешу WiredTiger (MongoDB) та Shared Buffers (PostgreSQL).
 * **Метрики:** Розраховано медіану (Median), 95-й перцентиль (P95), 99-й перцентиль (P99) та пропускну здатність (Throughput, операцій/сек).
+* **Паралельне навантаження (Сценарій 5):** Використовує `ThreadPoolExecutor(max_workers=8)` для заміру конкурентного Read Burst.
+* **Аналіз Hit Rate (Сценарій 6):** Оцінює спектр ефективності Cache-Aside при Hit Rate від 0% до 95%.
 
 ### Результати вимірювань:
 
 | Сценарій тестування | Технологія | Median, мс | P95, мс | P99, мс | Throughput, оп/с |
 |---|---|---|---|---|---|
-| **Сценарій 1: Point Read ТТН** (500 оп.) | PostgreSQL | 1.191 | 2.513 | 2.847 | 719.5 |
-| | MongoDB | 0.878 | 2.531 | 4.190 | 880.6 |
-| | Redis Cache | 0.160 | 0.470 | 1.289 | 4783.7 |
-| **Сценарій 2: Atomic Update** (200 оп.) | PostgreSQL | 0.532 | 1.568 | 2.979 | 1451.7 |
-| | MongoDB | 1.268 | 2.711 | 3.420 | 726.0 |
-| **Сценарій 3: Aggregation GROUP BY** (50 оп.) | PostgreSQL | 4.682 | 5.949 | 6.389 | 209.8 |
-| | MongoDB | 34.223 | 66.174 | 86.704 | 26.0 |
-| **Сценарій 4: Range Scan** (300 оп.) | PostgreSQL | 0.823 | 2.695 | 3.526 | 930.6 |
-| | MongoDB | 1.126 | 2.839 | 3.533 | 749.5 |
-| **Сценарій 5: Read Burst** (1000 оп.) | PostgreSQL | 1.689 | 6.054 | 9.766 | 420.1 |
-| | MongoDB | 0.869 | 2.084 | 2.698 | 1009.5 |
-| | Redis Cache | 0.100 | 0.306 | 0.476 | 7050.3 |
+| **Сценарій 1: Point Read ТТН** (500 оп.) | PostgreSQL (4-Table JOIN) | 1.535 | 3.617 | 8.496 | 510.7 |
+| | MongoDB (Document Read) | 0.990 | 1.858 | 2.494 | 898.1 |
+| | Redis Cache (In-Memory) | 0.124 | 0.193 | 0.262 | 7733.5 |
+| **Сценарій 2: Atomic Update** (200 оп.) | PostgreSQL (CTE Atomic) | 1.180 | 3.613 | 4.464 | 680.9 |
+| | MongoDB ($set + $push) | 1.410 | 2.643 | 4.317 | 638.4 |
+| **Сценарій 3: Aggregation GROUP BY** (50 оп.) | PostgreSQL (HashAggregate) | 5.793 | 17.588 | 28.303 | 119.8 |
+| | MongoDB (Aggregation Pipeline) | 25.817 | 35.063 | 39.153 | 39.3 |
+| **Сценарій 4: Range Scan** (300 оп.) | PostgreSQL (Composite B-Tree) | 0.732 | 1.612 | 2.993 | 1145.5 |
+| | MongoDB (ESR Index) | 1.012 | 2.042 | 3.646 | 869.2 |
+| **Сценарій 5: Concurrent Read Burst** (8 потоків, 1000 оп.) | PostgreSQL (8 потоків) | 1.510 | 2.353 | 3.304 | 2636.1 |
+| | MongoDB (8 потоків) | 3.323 | 8.662 | 14.370 | 1954.0 |
+| | Redis (8 потоків) | 0.270 | 1.132 | 29.618 | 2414.2 |
+| **Сценарій 6: Cache-Aside Hit Rates** (500 оп.) | Hit Rate 0% (Cache Miss) | 1.704 | 5.947 | 8.290 | 425.7 |
+| | Hit Rate 50% | 0.968 | 4.852 | 8.314 | 795.5 |
+| | Hit Rate 80% | 0.344 | 4.221 | 7.461 | 1125.9 |
+| | Hit Rate 95% | 0.396 | 1.847 | 4.785 | 1692.2 |
 
 ### Графіки результатів:
 ![Графік P95 затримки](benchmarks/benchmark_latency_p95.png)
 ![Графік Throughput](benchmarks/benchmark_throughput.png)
-
-### Інженерний аналіз:
-1. **Точкове читання (Point Read та Read Burst):** MongoDB перевершує PostgreSQL на 22–140% за пропускною здатністю. Зчитування цілісного документа за B-Tree індексом оминає витрати на з'єднання таблиць і парсинг реляційних рядків.
-2. **Кешування Redis:** Забезпечує затримку рівня 0.10–0.16 мс і швидкість понад 7 000 оп/с, що в 7 разів швидше за MongoDB і в 16 разів швидше за PostgreSQL.
-3. **Аналітична агрегація (GROUP BY):** PostgreSQL виявився у 8 разів швидшим за MongoDB. Механізм `HashAggregate` у PostgreSQL сканує виключно окремі числові стовпці з пам'яті, тоді як конвеєр MongoDB змушений десеріалізувати повні важкі BSON-документи разом з вкладеними масивами.
+![Графік Cache Hit Rate](benchmarks/benchmark_cache_hit_rate.png)
 
 ---
 
@@ -180,9 +182,10 @@ WHERE p.tracking_number = 'TN10000001UA';
 * **Rate Limiting:** Атомарний лічильник `INCR` з вікном у 5 секунд для захисту API від перевантаження.
 * **ZSet (Впорядковані множини):** Рейтинг найнавантаженіших відділень у реальному часі через `ZINCRBY` та `ZREVRANGE`.
 
-### 6.2. Графова модель (Neo4j / NetworkX)
-Файл `db/03_neo4j_routes.cypher` та сервіс `src/graph_service.py`:
+### 6.2. Графова модель (Neo4j Cypher + NetworkX)
+Файли `db/03_neo4j_routes.cypher`, `src/neo4j_service.py` та `src/graph_service.py`:
 * Моделюють топологію української поштової магістралі: 6 головних сортувальних хабів (Київ, Львів, Дніпро, Одеса, Вінниця, Харків) та регіональні відділення.
+* Підтримують пряме підключення до сервера Neo4j через офіційний драйвер `neo4j` та локальну модель NetworkX.
 * Розрахунок найшвидшого логістичного маршруту між відділеннями за алгоритмом Дейкстри з урахуванням часу транзиту вантажівок.
 
 ---
@@ -191,10 +194,14 @@ WHERE p.tracking_number = 'TN10000001UA';
 
 ```
 .
+├── requirements.txt                   # Залежності Python
 ├── README.md                          # Документація проекту та результати
+├── Звіт_Лабораторна_2.docx            # Академічний звіт
+├── Звіт_Лабораторна_2.md              # Звіт у форматі Markdown
 ├── benchmarks/                        # Збережені графіки та сирі метрики
 │   ├── benchmark_latency_p95.png
 │   ├── benchmark_throughput.png
+│   ├── benchmark_cache_hit_rate.png
 │   └── benchmark_results.json
 ├── db/                                # DDL та скрипти ініціалізації
 │   ├── 01_setup_sql.sql               # PostgreSQL 17 схема
@@ -202,13 +209,15 @@ WHERE p.tracking_number = 'TN10000001UA';
 │   └── 03_neo4j_routes.cypher         # Cypher топологія та запити
 └── src/                               # Програмний код
     ├── main.py                        # Головний файл запуску демонстрації
-    ├── benchmark.py                   # Модуль бенчмаркінгу
+    ├── benchmark.py                   # Модуль бенчмаркінгу з підтримкою потоків
     ├── demo_redis.py                  # Демонстрація Redis патернів
+    ├── scaling.py                     # Тест масштабованості на різних обсягах
     ├── generate_data.py               # Генератор синтетичного датасету
     ├── seed_data.py                   # Скрипт наповнення баз даних
-    ├── postgres_service.py            # PostgreSQL сервіс
+    ├── postgres_service.py            # PostgreSQL сервіс (CTE атомарність)
     ├── mongo_service.py               # MongoDB сервіс
-    ├── redis_service.py               # Redis сервіс
+    ├── redis_service.py               # Redis сервіс (з нативним фолбеком на fakeredis)
+    ├── neo4j_service.py               # Neo4j клієнт
     └── graph_service.py               # Графовий логістичний сервіс
 ```
 
@@ -218,7 +227,7 @@ WHERE p.tracking_number = 'TN10000001UA';
 
 ### Встановлення залежностей:
 ```bash
-pip install psycopg2-binary pymongo redis networkx matplotlib
+pip install -r requirements.txt
 ```
 
 ### Наповнення баз даних (5 000 посилок):
@@ -234,4 +243,9 @@ python src/demo_redis.py
 ### Запуск повного бенчмарку та генерації графіків:
 ```bash
 python src/main.py
+```
+
+### Дослідження масштабованості (Scaling):
+```bash
+python src/scaling.py
 ```

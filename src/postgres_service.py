@@ -188,35 +188,21 @@ class PostgresService:
         conn = self.connect()
         try:
             with conn.cursor() as cur:
-                cur.execute("SELECT id FROM nosql_cmp_statuses WHERE code = %s;", (new_status,))
-                st_row = cur.fetchone()
-                if not st_row:
-                    conn.rollback()
-                    return False
-                new_status_id = st_row[0]
-
-                update_sql = """
-                    UPDATE nosql_cmp_parcels
-                    SET status_id = %s,
-                        version = version + 1,
-                        updated_at = NOW()
-                    WHERE tracking_number = %s AND status_id <> %s
-                    RETURNING id;
-                """
-                cur.execute(update_sql, (new_status_id, tracking_number, new_status_id))
-                res = cur.fetchone()
-                if not res:
-                    conn.rollback()
-                    return False
-                parcel_id = res[0]
-
                 cur.execute("""
+                    WITH upd AS (
+                        UPDATE nosql_cmp_parcels p
+                        SET status_id = s.id, version = p.version + 1, updated_at = NOW()
+                        FROM nosql_cmp_statuses s
+                        WHERE s.code = %s AND p.tracking_number = %s AND p.status_id <> s.id
+                        RETURNING p.id AS pid, s.id AS sid
+                    )
                     INSERT INTO nosql_cmp_tracking_events (parcel_id, status_id, branch_id, event_time, note)
-                    VALUES (%s, %s, %s, NOW(), %s);
-                """, (parcel_id, new_status_id, branch_id, note))
-
+                    SELECT pid, sid, %s, NOW(), %s FROM upd
+                    RETURNING id;
+                """, (new_status, tracking_number, branch_id, note))
+                ok = cur.fetchone() is not None
                 conn.commit()
-                return True
+                return ok
         except Exception:
             conn.rollback()
             raise

@@ -173,6 +173,7 @@ def seed_both_databases(parcels: list, pg_service, mongo_service, batch_size: in
             ev_tuples = [(pid, status_map[ev["status"]], ev["branch_id"], ev["employee_id"], ev["event_time"], ev["note"]) for ev in p["tracking_events"]]
             cur.executemany(event_sql, ev_tuples)
 
+        cur.execute("ANALYZE nosql_cmp_parcels, nosql_cmp_parcel_items, nosql_cmp_tracking_events;")
     conn.commit()
     pg_duration = (datetime.now() - t1).total_seconds()
     print(f"PostgreSQL наповнено за {pg_duration:.2f} сек.")

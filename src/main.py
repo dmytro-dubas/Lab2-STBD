@@ -49,8 +49,8 @@ def run_pipeline(num_parcels: int = 5000, seed: int = 42, skip_seed_if_filled: b
     if need_seed:
         seed_both_databases(parcels_data, pg, mongo, batch_size=1000)
 
-    sample_tns = [p["tracking_number"] for p in parcels_data[:1000]]
-    sample_senders = list(set(p["sender_id"] for p in parcels_data[:500]))
+    sample_tns = [p["tracking_number"] for p in random.Random(1).sample(parcels_data, min(1000, len(parcels_data)))]
+    sample_senders = list({p["sender_id"] for p in random.Random(2).sample(parcels_data, min(1000, len(parcels_data)))})
 
     print("\nБазові та агрегаційні запити:")
     test_tn = sample_tns[0]
@@ -76,6 +76,16 @@ def run_pipeline(num_parcels: int = 5000, seed: int = 42, skip_seed_if_filled: b
 
     fastest = graph_svc.find_fastest_route_dijkstra("BR_LVIV_04", "BR_ODESA_10")
     print(f"Найшвидший маршрут: {' -> '.join(fastest['fastest_path'])}, час: {fastest['total_transit_hours']} год, відстань: {fastest['total_distance_km']} км")
+
+    try:
+        from neo4j_service import Neo4jService
+        neo = Neo4jService()
+        direct = neo.direct_routes("HUB_KYIV")
+        if direct:
+            print(f"Neo4j: прямих рейсів з Києва знайдено {len(direct)}")
+        neo.close()
+    except Exception:
+        pass
 
     print("\nЗапуск бенчмарку:")
     runner = BenchmarkRunner(pg, mongo, redis_svc)

@@ -5,6 +5,7 @@ import json
 import random
 import statistics
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
 
 try:
     sys.stdout.reconfigure(encoding='utf-8', line_buffering=True)
@@ -29,7 +30,6 @@ class BenchmarkRunner:
         self.results = {}
 
     def measure_operations(self, name: str, func, iterations: int = 300, warmup: int = 30):
-        # Прогрів кешу
         for _ in range(warmup):
             func()
 
@@ -62,12 +62,55 @@ class BenchmarkRunner:
             "max_ms": round(max(latencies_ms), 3)
         }
 
+    def measure_concurrent(self, name: str, make_func, workers: int = 8, ops_per_worker: int = 250):
+        def worker(_w):
+            f = make_func()
+            local_lat = []
+            for _ in range(ops_per_worker):
+                t0 = time.perf_counter()
+                f()
+                t1 = time.perf_counter()
+                local_lat.append((t1 - t0) * 1000.0)
+            return local_lat
+
+        lat = []
+        t_start = time.perf_counter()
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            for part in executor.map(worker, range(workers)):
+                lat.extend(part)
+        t_total = time.perf_counter() - t_start
+
+        lat.sort()
+        n = len(lat)
+        return {
+            "name": name,
+            "iterations": n,
+            "workers": workers,
+            "total_time_sec": round(t_total, 3),
+            "throughput_ops_sec": round(n / t_total, 1) if t_total > 0 else 0,
+            "median_ms": round(statistics.median(lat), 3),
+            "p95_ms": round(lat[int(n * 0.95)], 3),
+            "p99_ms": round(lat[int(n * 0.99)], 3),
+            "avg_ms": round(statistics.mean(lat), 3),
+            "min_ms": round(lat[0], 3),
+            "max_ms": round(lat[-1], 3)
+        }
+
+    def cache_aside_read(self, tn: str):
+        doc = self.redis.get_cached_waybill(tn)
+        if doc is None:
+            doc = self.mongo.get_parcel_by_tracking_number(tn)
+            if doc:
+                self.redis.set_cached_waybill(tn, doc, ttl_seconds=600)
+        return doc
+
     def run_all_benchmarks(self, sample_tracking_numbers: list, sample_sender_ids: list):
         print("\nТестування продуктивності")
+        m_mode = "mongomock" if self.mongo.is_mock else "MongoDB Community"
+        r_mode = "fakeredis" if self.redis.is_fake else "Redis Native 6379"
+        print(f"Режим підключення: PostgreSQL 17, {m_mode}, {r_mode}")
 
         print("\nСценарій 1: Point Read повної ТТН...")
-        
-        # Підготовка кешу Redis для частини записів
         for tn in sample_tracking_numbers[:50]:
             doc = self.mongo.get_parcel_by_tracking_number(tn)
             if doc:
@@ -110,11 +153,11 @@ class BenchmarkRunner:
 
         print("Сценарій 2: Атомарне оновлення статусу та подія трекінгу...")
         statuses = ["ACCEPTED_AT_BRANCH", "IN_TRANSIT", "ARRIVED_AT_DESTINATION", "OUT_FOR_DELIVERY"]
-
         rnd_s2 = random.Random(101)
+        s2_tns = rnd_s2.sample(sample_tracking_numbers, min(220, len(sample_tracking_numbers)))
         s2_ops = [
-            (rnd_s2.choice(sample_tracking_numbers), rnd_s2.choice(statuses), rnd_s2.randint(1, 20), f"Бенчмарк оновлення #{i}")
-            for i in range(220)
+            (tn, rnd_s2.choice(statuses), rnd_s2.randint(1, 20), f"Оновлення #{i}")
+            for i, tn in enumerate(s2_tns)
         ]
 
         pg_upd_idx = 0
@@ -131,7 +174,7 @@ class BenchmarkRunner:
             mongo_upd_idx += 1
             return self.mongo.add_tracking_event_with_lock(tn, st, branch_id=br, note=note)
 
-        res_pg_update = self.measure_operations("PostgreSQL ACID Transaction", run_pg_update, iterations=200, warmup=20)
+        res_pg_update = self.measure_operations("PostgreSQL CTE Atomic", run_pg_update, iterations=200, warmup=20)
         res_mongo_update = self.measure_operations("MongoDB $set+$push", run_mongo_update, iterations=200, warmup=20)
 
         self.results["scenario_2_atomic_update"] = {
@@ -156,7 +199,6 @@ class BenchmarkRunner:
         }
 
         print("Сценарій 4: Історія посилок клієнта за складеним індексом...")
-
         rnd_s4 = random.Random(202)
         s4_sids = [rnd_s4.choice(sample_sender_ids) for _ in range(330)]
 
@@ -182,42 +224,51 @@ class BenchmarkRunner:
             "MongoDB": res_mongo_range
         }
 
-        print("Сценарій 5: High-Throughput Read Burst...")
+        print("Сценарій 5: Паралельний Read Burst (8 потоків)...")
+        workers = 8
+        def make_pg_burst():
+            svc = PostgresService()
+            r = random.Random()
+            return lambda: svc.get_parcel_by_tracking_number(r.choice(sample_tracking_numbers))
 
-        rnd_s5 = random.Random(303)
-        s5_tns = [rnd_s5.choice(sample_tracking_numbers) for _ in range(1050)]
-        s5_redis_tns = [rnd_s5.choice(sample_tracking_numbers[:50]) for _ in range(1050)]
+        def make_mongo_burst():
+            r = random.Random()
+            return lambda: self.mongo.get_parcel_by_tracking_number(r.choice(sample_tracking_numbers))
 
-        pg_burst_idx = 0
-        def run_pg_burst():
-            nonlocal pg_burst_idx
-            tn = s5_tns[pg_burst_idx % len(s5_tns)]
-            pg_burst_idx += 1
-            return self.pg.get_parcel_by_tracking_number(tn)
+        def make_redis_burst():
+            r = random.Random()
+            return lambda: self.redis.get_cached_waybill(r.choice(sample_tracking_numbers[:50]))
 
-        mongo_burst_idx = 0
-        def run_mongo_burst():
-            nonlocal mongo_burst_idx
-            tn = s5_tns[mongo_burst_idx % len(s5_tns)]
-            mongo_burst_idx += 1
-            return self.mongo.get_parcel_by_tracking_number(tn)
-
-        redis_burst_idx = 0
-        def run_redis_burst():
-            nonlocal redis_burst_idx
-            tn = s5_redis_tns[redis_burst_idx % len(s5_redis_tns)]
-            redis_burst_idx += 1
-            return self.redis.get_cached_waybill(tn)
-
-        res_pg_burst = self.measure_operations("PostgreSQL Read Burst", run_pg_burst, iterations=1000, warmup=50)
-        res_mongo_burst = self.measure_operations("MongoDB Read Burst", run_mongo_burst, iterations=1000, warmup=50)
-        res_redis_burst = self.measure_operations("Redis Read Burst", run_redis_burst, iterations=1000, warmup=50)
+        res_pg_burst = self.measure_concurrent("PostgreSQL 8 потоків", make_pg_burst, workers=workers, ops_per_worker=125)
+        res_mongo_burst = self.measure_concurrent("MongoDB 8 потоків", make_mongo_burst, workers=workers, ops_per_worker=125)
+        res_redis_burst = self.measure_concurrent("Redis 8 потоків", make_redis_burst, workers=workers, ops_per_worker=125)
 
         self.results["scenario_5_read_burst"] = {
             "PostgreSQL": res_pg_burst,
             "MongoDB": res_mongo_burst,
             "Redis": res_redis_burst
         }
+
+        print("Сценарій 6: Cache-Aside (Redis + MongoDB) при різному Hit Rate...")
+        hot = sample_tracking_numbers[:50]
+        cold_pool = sample_tracking_numbers[50:]
+        res6 = {}
+        for hit in (0.0, 0.5, 0.8, 0.95):
+            self.redis.flush_test_keys()
+            for tn in hot:
+                self.redis.set_cached_waybill(tn, self.mongo.get_parcel_by_tracking_number(tn), ttl_seconds=600)
+            rnd = random.Random(500)
+            cold_iter = iter(rnd.sample(cold_pool, len(cold_pool)))
+            seq = [rnd.choice(hot) if rnd.random() < hit else next(cold_iter) for _ in range(530)]
+            idx = 0
+            def op():
+                nonlocal idx
+                tn = seq[idx]
+                idx += 1
+                return self.cache_aside_read(tn)
+            res6[f"Hit Rate {int(hit * 100)}%"] = self.measure_operations(
+                f"Cache-aside hit {int(hit * 100)}%", op, iterations=500, warmup=30)
+        self.results["scenario_6_cache_aside"] = res6
 
         self.print_summary_table()
         self.generate_charts()
@@ -229,7 +280,8 @@ class BenchmarkRunner:
             "scenario_2_atomic_update": "Сценарій 2: Atomic Update",
             "scenario_3_aggregation": "Сценарій 3: Aggregation",
             "scenario_4_range_scan": "Сценарій 4: Range Scan",
-            "scenario_5_read_burst": "Сценарій 5: Read Burst"
+            "scenario_5_read_burst": "Сценарій 5: Concurrent Read Burst (8 потоків)",
+            "scenario_6_cache_aside": "Сценарій 6: Cache-Aside Hit Rates"
         }
         print(f"\n{'Сценарій / Технологія':<35} | {'Median, мс':<12} | {'P95, мс':<10} | {'P99, мс':<10} | {'Throughput, оп/с':<18}")
         for sc_name, sc_data in self.results.items():
@@ -242,8 +294,9 @@ class BenchmarkRunner:
         if output_dir is None:
             output_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "benchmarks"))
         os.makedirs(output_dir, exist_ok=True)
-        
-        labels = ["S1: Point Read", "S2: Atomic Update", "S3: Aggregation", "S4: Range Scan"]
+
+        # 1. Графік P95 затримки
+        labels = ["Point Read", "Atomic Update", "Aggregation", "Range Scan"]
         pg_p95 = [
             self.results["scenario_1_point_read"]["PostgreSQL"]["p95_ms"],
             self.results["scenario_2_atomic_update"]["PostgreSQL"]["p95_ms"],
@@ -273,6 +326,7 @@ class BenchmarkRunner:
         plt.savefig(os.path.join(output_dir, "benchmark_latency_p95.png"), dpi=200)
         plt.close()
 
+        # 2. Графік Throughput
         tp_labels = ["Point Read", "Atomic Update", "Range Scan", "Read Burst"]
         pg_tp = [
             self.results["scenario_1_point_read"]["PostgreSQL"]["throughput_ops_sec"],
@@ -286,12 +340,8 @@ class BenchmarkRunner:
             self.results["scenario_4_range_scan"]["MongoDB"]["throughput_ops_sec"],
             self.results["scenario_5_read_burst"]["MongoDB"]["throughput_ops_sec"]
         ]
-        redis_tp = [
-            self.results["scenario_1_point_read"]["Redis"]["throughput_ops_sec"],
-            0,
-            0,
-            self.results["scenario_5_read_burst"]["Redis"]["throughput_ops_sec"]
-        ]
+        redis_tp_s1 = self.results["scenario_1_point_read"]["Redis"]["throughput_ops_sec"]
+        redis_tp_s5 = self.results["scenario_5_read_burst"]["Redis"]["throughput_ops_sec"]
 
         x2 = range(len(tp_labels))
         w2 = 0.25
@@ -299,7 +349,7 @@ class BenchmarkRunner:
         plt.figure(figsize=(11, 6))
         plt.bar([i - w2 for i in x2], pg_tp, width=w2, label="PostgreSQL", color="#2b5c8f")
         plt.bar([i for i in x2], mongo_tp, width=w2, label="MongoDB", color="#13aa52")
-        plt.bar([i + w2 for i in x2], redis_tp, width=w2, label="Redis", color="#d82c20")
+        plt.bar([0 + w2, 3 + w2], [redis_tp_s1, redis_tp_s5], width=w2, label="Redis", color="#d82c20")
         plt.xlabel("Сценарії тестування")
         plt.ylabel("Пропускна здатність, оп/с")
         plt.title("Порівняння Throughput: PostgreSQL, MongoDB, Redis")
@@ -309,6 +359,23 @@ class BenchmarkRunner:
         plt.tight_layout()
         plt.savefig(os.path.join(output_dir, "benchmark_throughput.png"), dpi=200)
         plt.close()
+
+        # 3. Графік Cache-Aside Hit Rate
+        hit_rates = ["0%", "50%", "80%", "95%"]
+        hit_keys = ["Hit Rate 0%", "Hit Rate 50%", "Hit Rate 80%", "Hit Rate 95%"]
+        hit_tp = [self.results["scenario_6_cache_aside"][k]["throughput_ops_sec"] for k in hit_keys]
+        hit_med = [self.results["scenario_6_cache_aside"][k]["median_ms"] for k in hit_keys]
+
+        plt.figure(figsize=(9, 5))
+        plt.plot(hit_rates, hit_tp, marker="o", color="#d82c20", linewidth=2.5, label="Throughput (оп/с)")
+        plt.xlabel("Hit Rate кешу Redis")
+        plt.ylabel("Пропускна здатність, оп/с")
+        plt.title("Вплив Cache-Aside Hit Rate на продуктивність")
+        plt.grid(True, linestyle="--", alpha=0.6)
+        plt.tight_layout()
+        plt.savefig(os.path.join(output_dir, "benchmark_cache_hit_rate.png"), dpi=200)
+        plt.close()
+
         print(f"Графіки збережено: {output_dir}")
 
     def save_results_json(self, output_path=None):
