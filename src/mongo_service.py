@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timezone
 import pymongo
 from pymongo import MongoClient, ASCENDING, DESCENDING
@@ -10,9 +11,9 @@ except ImportError:
 
 
 class MongoService:
-    def __init__(self, uri="mongodb://127.0.0.1:27017", db_name="postal_nosql_db", force_mock=False):
-        self.uri = uri
-        self.db_name = db_name
+    def __init__(self, uri=None, db_name=None, force_mock=False):
+        self.uri = uri or os.environ.get("MONGO_URI", "mongodb://127.0.0.1:27017")
+        self.db_name = db_name or os.environ.get("MONGO_DB", "postal_nosql_db")
         self.force_mock = force_mock
         self.client = None
         self.db = None

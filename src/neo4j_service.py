@@ -1,8 +1,13 @@
+import os
+
 from neo4j import GraphDatabase
 
 
 class Neo4jService:
-    def __init__(self, uri="bolt://127.0.0.1:7687", user="neo4j", password="password"):
+    def __init__(self, uri=None, user=None, password=None):
+        uri = uri or os.environ.get("NEO4J_URI", "bolt://127.0.0.1:7687")
+        user = user or os.environ.get("NEO4J_USER", "neo4j")
+        password = password or os.environ.get("NEO4J_PASSWORD", "neo4j")
         self.driver = GraphDatabase.driver(uri, auth=(user, password))
 
     def close(self):

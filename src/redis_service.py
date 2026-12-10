@@ -1,4 +1,5 @@
 import json
+import os
 import time
 import redis
 
@@ -9,9 +10,9 @@ except ImportError:
 
 
 class RedisTrackingCacheService:
-    def __init__(self, host="127.0.0.1", port=6379, db=0, force_fake=False):
-        self.host = host
-        self.port = port
+    def __init__(self, host=None, port=None, db=0, force_fake=False):
+        self.host = host or os.environ.get("REDIS_HOST", "127.0.0.1")
+        self.port = int(port or os.environ.get("REDIS_PORT", "6379"))
         self.db_num = db
         self.force_fake = force_fake
         self.client = None
